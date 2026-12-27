@@ -15,6 +15,12 @@ function Renderer(canvas, data) {
   data.stars.forEach((s, i) => U.set(E.unit(s[0], s[1]), i * 3));
   const figs = data.figures.map(f => ({ ...f, units: f.lines.map(l => l.map(([a, b]) => E.unit(a, b))) }));
 
+  /* Official borders follow lines of right ascension and declination, so cut them short to keep their shape. */
+  const borders = (data.borders || []).map(l => { const out = []; for (let i = 1; i < l.length; i++) { const [a, b] = l[i-1], dx = l[i][0] - a, dy = l[i][1] - b, n = Math.max(1, Math.ceil(Math.max(Math.abs(dx) * Math.cos(b * D), Math.abs(dy)) / 3)); for (let k = i > 1 ? 1 : 0; k <= n; k++) out.push(E.unit(a + dx * k / n, b + dy * k / n)); } return out; });
+  const sets = {}; const byHip = new Map(data.stars.map((s, i) => [s[9], i]));
+  for (const k in data.art || {}) sets[k] = data.art[k].map(f => ({ name: f.name, lines: f.lines.map(l => l.filter(h => byHip.has(h)).map(h => E.unit(data.stars[byHip.get(h)][0], data.stars[byHip.get(h)][1]))) })).map(f => ({ ...f, mid: f.lines.flat().length ? E.normalize(f.lines.flat().reduce((p, q) => p.map((x, i) => x + q[i]), [0, 0, 0])) : null }));
+  const art = root.SkyArt ? root.SkyArt.Art(data, () => canvas.dispatchEvent(new Event("artready"))) : null;
+
   function resize() {
     dpr = Math.min(2.5, root.devicePixelRatio || 1); W = canvas.clientWidth; H = canvas.clientHeight;
     canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); CY = H / 2;
@@ -66,6 +72,33 @@ function Renderer(canvas, data) {
     if (p[2] > 0) { ctx.rect(-10, -10, W + 20, H + 20); ctx.fill("evenodd"); } else ctx.fill();
   }
 
+  /* A soft skyline. The heights are made up; the flat line under it is the true horizon. */
+  const hill = (az) => 0.55 + 0.5 * Math.sin(az * 0.11 + 1) + 0.35 * Math.sin(az * 0.37 + 2) + 0.45 * Math.max(0, Math.sin(az * 1.3) * Math.sin(az * 0.21)) + 0.12 * Math.sin(az * 5.1);
+  function skyline() {
+    ctx.fillStyle = "#05080a";
+    for (let a = 0; a < 360; a += 1) {
+      const q = [E.unit(-a, -0.2), E.unit(-a, Math.max(0.1, hill(a))), E.unit(-a - 1.08, Math.max(0.1, hill(a + 1))), E.unit(-a - 1.08, -0.2)].map(project);
+      if (q.some(p => !p) || !q.some(p => on(p, 60))) continue;
+      ctx.beginPath(); ctx.moveTo(...q[0]); for (const p of q.slice(1)) ctx.lineTo(...p); ctx.fill();
+    }
+  }
+  /* The belt the planets keep to: 8 degrees either side of the Sun's path. */
+  function zodiacBand(F, zodiac) {
+    for (let s = 0; s < 12; s++) for (let h = 0; h < 30; h += 15) {
+      const edge = []; for (let a = 0; a <= 15; a += 2.5) edge.push([a, 8]); for (let a = 15; a >= 0; a -= 2.5) edge.push([a, -8]);
+      const q = edge.map(([l, b]) => project(E.apply(F.ecl2hor, E.unit(s * 30 + h + l, b)))); if (q.some(p => !p) || !q.some(p => on(p, 400))) continue;
+      ctx.fillStyle = s % 2 ? "rgba(242,207,122,.10)" : "rgba(242,207,122,.18)"; ctx.beginPath(); ctx.moveTo(...q[0]); for (const p of q.slice(1)) ctx.lineTo(...p); ctx.fill();
+    }
+    ctx.strokeStyle = COLOR.tropical; ctx.lineWidth = 1; ctx.globalAlpha = 0.55; path(circle(F.ecl2hor, 8)); path(circle(F.ecl2hor, -8)); for (let l = 0; l < 360; l += 30) path(meridian(F.ecl2hor, l, 8)); ctx.globalAlpha = 1;
+    for (let s = 0; s < 12; s++) { const p = project(E.apply(F.ecl2hor, E.unit(s * 30 + 15, 5.2))); if (on(p)) text(SIGNS[s], p[0], p[1], { color: COLOR.tropical, size: 14, align: "center", font: "Georgia, serif" }); }
+    if (!zodiac) return;
+    const M = E.mul(F.j2hor, E.rotX(-E.EPS_J2000)), c = "#8fd0c0"; ctx.strokeStyle = c; ctx.lineWidth = 2;
+    data.ecliptic.forEach(([name, from, to]) => {
+      const tick = [-13, -8].map(b => E.apply(M, E.unit(from, b))); path(tick); path(circle(M, -10.5, from + 0.6, to - 0.6, 2));
+      const p = project(E.apply(M, E.unit((from + to) / 2, -12.5))); if (on(p)) text(name, p[0], p[1], { color: c, size: 13, align: "center" });
+    });
+  }
+
   function grid(kind, M, fov, F, { faint = false, color = COLOR[kind], signsOnly = false, tag = "" } = {}) {
     const wide = fov > 75, zod = kind === "tropical" || kind === "sidereal";
     const dLat = wide ? 30 : 10, dLon = wide ? 30 : kind === "equatorial" ? 15 : 10;
@@ -110,12 +143,17 @@ function Renderer(canvas, data) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0); CY = s.cy ?? H / 2; lens(s.view, s.fov); boxes = [];
     const F = s.F, hits = [];
     ctx.fillStyle = "#070b1d"; ctx.fillRect(0, 0, W, H);
+    if (art && s.art && s.art !== "none") art.draw(ctx, s.art, s.ink, F, V, S, CY, W, H);
+    if (s.band) zodiacBand(F, s.bandReal);
+    const own = s.art === "hawaiian_starlines" || s.art === "arabic_al-sufi" ? sets[s.art] : null;      // another people's sky has its own lines
     if (s.figures) {
-      ctx.strokeStyle = "#5a689c"; ctx.lineWidth = 1; ctx.globalAlpha = 0.75;
-      for (const f of figs) for (const l of f.units) path(l.map(u => E.apply(F.j2hor, u)));
+      ctx.strokeStyle = s.art && s.art !== "none" ? "#6fb6c8" : "#5a689c"; ctx.lineWidth = 1.2; ctx.globalAlpha = 0.75;
+      if (own) for (const f of own) for (const l of f.lines) path(l.map(u => E.apply(F.j2hor, u)));
+      else for (const f of figs) for (const l of f.units) path(l.map(u => E.apply(F.j2hor, u)));
       ctx.globalAlpha = 1;
     }
-    if (s.grid !== "tropical" && s.grid !== "sidereal") { ctx.strokeStyle = COLOR.tropical; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.setLineDash([4, 6]); path(circle(F.ecl2hor, 0)); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+    if (s.borders) { ctx.strokeStyle = "#c06a72"; ctx.lineWidth = 1; ctx.globalAlpha = 0.6; ctx.setLineDash([3, 4]); for (const l of borders) path(l.map(u => E.apply(F.j2hor, u))); ctx.setLineDash([]); ctx.globalAlpha = 1; }
+    if (!s.band && s.grid !== "tropical" && s.grid !== "sidereal") { ctx.strokeStyle = COLOR.tropical; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.setLineDash([4, 6]); path(circle(F.ecl2hor, 0)); ctx.setLineDash([]); ctx.globalAlpha = 1; }
     if (s.both) { grid("sidereal", s.both.sidereal, s.fov, F, { signsOnly: true }); grid("tropical", s.both.tropical, s.fov, F, { signsOnly: true }); }
     else if (s.grid !== "none" && s.grid !== "horizon") grid(s.grid, A.toHorizon(s.grid, F), s.fov, F);
 
@@ -131,7 +169,7 @@ function Renderer(canvas, data) {
       ctx.globalAlpha = st[2] > 4.5 ? 0.6 : 1; ctx.fillStyle = starColor(st[3]);
       ctx.beginPath(); ctx.arc(x, y, r, 0, 7); ctx.fill();
       if (st[2] < 5.6) hits.push({ x, y, r, mag: st[2], star: i });
-      if (s.names && st[5] && st[2] < named) label.push([st[5], x + r + 4, y + 4, st[2]]);
+      const nm = s.alias && s.alias.get(i) || st[5]; if (s.names && nm && st[2] < named) label.push([nm, x + r + 4, y + 4, st[2]]);
     }
     ctx.globalAlpha = 1;
     for (const o of s.extras) {
@@ -152,7 +190,7 @@ function Renderer(canvas, data) {
       }
       hits.push({ x: p[0], y: p[1], r, mag: -5, obj: o }); marks.push([o.name, p[0] + r + 5, p[1] + 5, BODY[o.name]]);
     }
-    ground(0.62);
+    if (s.hills) { ground(0.8); skyline(); } else ground(0.62);
     if (s.grid === "horizon" && !s.both) grid("horizon", [1, 0, 0, 0, 1, 0, 0, 0, 1], s.fov, F);
     ctx.strokeStyle = COLOR.horizon; ctx.lineWidth = 2; ctx.globalAlpha = 0.8; path(circle([1, 0, 0, 0, 1, 0, 0, 0, 1], 0)); ctx.globalAlpha = 1;
     ["N", "NE", "E", "SE", "S", "SW", "W", "NW"].forEach((n, i) => {
@@ -161,8 +199,9 @@ function Renderer(canvas, data) {
     for (const m of marks) text(m[0], m[1], m[2], { color: m[3], size: 14, bold: true, force: true });
     const names = (some) => { for (const l of label) if (some(l[3] ?? 2.5)) text(l[0], l[1], l[2], { color: "#c8d0ea", size: 12 }); };
     names(m => m < 1.8);                                      // bright stars first, then figures, then the rest
-    if (s.figures && s.names) for (const f of s.figCentres) {
-      const p = project(f.v); if (on(p, -10)) text(f.name, p[0], p[1], { color: "#7886bd", size: 13, align: "center", font: "Georgia, serif" });
+    if (s.names) for (const f of own ? own.filter(q => q.mid).map(q => ({ name: q.name, v: E.apply(F.j2hor, q.mid) })) : s.figCentres) {
+      const p = project(f.v); if (!on(p, -10)) continue;
+      if ([0, 20, -20, 40, -40].some(dy => text(f.name, p[0], p[1] + dy, { color: "#8fc3d6", size: 15, align: "center", font: "Georgia, serif" })) && f.o) hits.push({ x: p[0], y: p[1] - 5, r: 12, mag: 4, obj: f.o });
     }
     names(m => m >= 1.8);
     if (s.pair) {
@@ -194,7 +233,7 @@ function Renderer(canvas, data) {
     }
     return best;
   }
-  return { resize, draw, pick, project, unproject, lens, scale: () => S, size: () => [W, H], centre: () => [W / 2, CY] };
+  return { art, resize, draw, pick, project, unproject, lens, scale: () => S, size: () => [W, H], centre: () => [W / 2, CY] };
 }
 root.SkyRender = { Renderer, COLOR, BODY, starColor };
 })(self);

@@ -10,7 +10,8 @@ const dist = (a, b) => Math.acos(Math.max(-1, Math.min(1, a[0]*b[0] + a[1]*b[1] 
 
 let data, R, F, bodies = [], hits = [], figs = {}, dirty = true;
 const S = { mode: "drag", view: O.viewFromAltAz(30, 180), fov: 60, grid: "horizon", offset: 0, figures: true, names: true, red: false, target: null, selected: null, tab: "where",
-  place: store.get("place", null), fix: store.get("fix", { az: 0, alt: 0 }), year: null, both: false, playing: false, measure: null, pair: null, lesson: null, sideTurn: 0 };
+  place: store.get("place", null), fix: store.get("fix", { az: 0, alt: 0 }), year: null, both: false, playing: false, measure: null, pair: null, lesson: null, sideTurn: 0,
+  art: "western", ink: 0.6, borders: false, band: false, bandReal: false, hills: true };
 const sensor = { raw: null, kind: null, at: 0 };
 let declination = 0;
 
@@ -26,7 +27,7 @@ const starObj = (i) => { const s = data.stars[i], con = figs[s[7]];
   return { kind: "star", i, name: s[5] || (s[6] ? `${s[6]} in ${con ? con.name : s[7]}` : `Star HIP ${s[9]}`), ra: s[0], dec: s[1], mag: s[2], bv: s[3], ly: s[4], con: s[7], type: s[8] }; };
 const POINTS = [["0° Aries", "tropical", 0, 0, "The March equinox: the start of the tropical zodiac"], ["0° Cancer", "tropical", 90, 0, "The June solstice point"], ["0° Libra", "tropical", 180, 0, "The September equinox point"], ["0° Capricorn", "tropical", 270, 0, "The December solstice point"],
   ["North celestial pole", "equatorial", 0, 90, "Where Earth's axis points"], ["South celestial pole", "equatorial", 0, -90, "Where the other end of Earth's axis points"]];
-let extras = [], points = [];
+let extras = [], points = [], hawaiian = null;
 function moonVec(FF, b) { const v = C.eclHor(FF, b.lon, b.lat), km = b.r > 1000 ? b.r : b.r * 149597870.7; return E.normalize([v[0], v[1], v[2] - 6371 / km]); }   // seen from the ground, not Earth's centre
 function vecAt(o, FF, B) {
   if (o.kind === "body") return o.name === "Moon" ? moonVec(FF, B.Moon) : C.eclHor(FF, B[o.name].lon, B[o.name].lat);
@@ -86,7 +87,8 @@ function loop(now) {
   S.cy = S.cy == null || Math.abs(cy - S.cy) < 1 ? cy : S.cy + (cy - S.cy) * (1 - Math.exp(-dt / 90)); if (S.cy !== cy) dirty = true;
   const t0 = performance.now();
   hits = R.draw({ cy: S.cy, view: S.view, fov: S.fov, F, grid: S.grid, figures: S.figures, names: S.names, lit: C.moonLit(F.B), bodies: bodies.map(o => Object.assign(o, { v: vec(o) })),
-    extras: extras.map(o => Object.assign(o, { v: vec(o) })), figCentres: Object.values(figs).map(o => ({ name: o.name, v: vec(o) })),
+    extras: extras.map(o => Object.assign(o, { v: vec(o) })), figCentres: Object.values(figs).map(o => ({ name: o.name, v: vec(o), o })),
+    alias: S.art === "hawaiian_starlines" ? hawaiian : null, art: S.art, ink: S.ink, borders: S.borders, band: S.band, bandReal: S.bandReal, hills: S.hills && !S.lesson,
     both: S.both ? { tropical: S.year == null ? F.ecl2hor : A.zodiacOfYear(F, S.year), sidereal: A.toHorizon("sidereal", F) } : null, pair: S.pair && S.pair.map(vec), target, selected: S.selected && vec(S.selected) });
   S.ms = performance.now() - t0;
   if (now - lastText > 120) {
@@ -170,7 +172,7 @@ const rows = (list) => `<dl>${list.filter(Boolean).map(([k, v, w]) => `<div><dt>
 const what = (o) => {
   if (o.kind === "star") return `Star in ${figs[o.con] ? figs[o.con].name : "the sky"}`;
   if (o.kind === "body") return o.name === "Sun" ? "Our star" : o.name === "Moon" ? `The Moon, ${Math.round(C.moonLit(F.B) * 100)}% lit` : "Planet";
-  if (o.kind === "figure") return `Constellation: ${o.en}`; return o.what || "";
+  if (o.kind === "figure") return o.en === o.name ? "Constellation" : `Constellation: ${o.en}`; return o.what || "";
 };
 function show(o, tab) {
   S.selected = o; S.pair = null; if (tab) S.tab = tab; dirty = true;
@@ -249,15 +251,63 @@ function showPair(a, b) {
 }
 
 /* ---- the other sheets ---- */
+const plain = (t) => t.normalize("NFD").replace(/[\u0300-\u036f\u02bb\u02bc‘’'`´-]/g, "").toLowerCase().trim();
+const GREEK = Object.fromEntries("α alpha β beta γ gamma δ delta ε epsilon ζ zeta η eta θ theta ι iota κ kappa λ lambda μ mu ν nu ξ xi ο omicron π pi ρ rho σ sigma τ tau υ upsilon φ phi χ chi ψ psi ω omega".split(" ").reduce((a, x, i, l) => i % 2 ? [...a, [l[i - 1], x]] : a, []));
+let index = null;
+function searchable() {
+  if (index) return index;
+  const all = [...bodies.map(o => o.name), ...points, ...extras, ...Object.values(figs)].map(o => typeof o === "string" ? { get: () => bodies.find(b => b.name === o), names: [o] } : { get: () => o, names: [o.name, o.en].filter(Boolean) });
+  data.stars.forEach((st, i) => { const nick = data.nick[st[9]] || [], o = starObj(i); if (st[5] || nick.length || st[6]) all.push({ get: () => o, names: [st[5], ...nick.map(n => n[0]), st[6] && figs[st[7]] ? `${GREEK[st[6]] || st[6]} ${figs[st[7]].gen}` : ""].filter(Boolean), nick, faint: st[2] }); });
+  for (const f of data.art.western) if (figs[f.id] && f.en) all.find(x => x.get() === figs[f.id]).names.push(f.en);
+  for (const [k, w] of [["hawaiian_starlines", "Hawaiian"], ["arabic_al-sufi", "Arabic"]]) for (const f of data.art[k]) { const t = figs[f.id]; if (t) all.find(x => x.get() === t)?.names.push(f.name); else if (f.id === "KHK") { const x = all.find(q => q.get() === figs.Ori); x.names.push(f.name, "cat's cradle"); } }
+  return index = all.map(x => ({ ...x, keys: x.names.map(plain) }));
+}
+const ORION = ["Betelgeuse", "Rigel", "Bellatrix", "Saiph", "Alnitak", "Alnilam", "Mintaka", "Meissa", "Orion Nebula"];
 function openSearch() {
-  sheet("search", "Find", `<input id="q" type="search" placeholder="Mars, Orion, Regulus, 0° Aries…" autocomplete="off" aria-label="Find something in the sky"><ul id="found" class="list"></ul>`);
-  const all = [...bodies, ...points, ...extras, ...Object.values(figs), ...data.stars.map((s, i) => s[5] ? starObj(i) : null).filter(Boolean)], q = $("q");
-  const list = () => {
-    const n = q.value.trim().toLowerCase(), hit = (n ? all.filter(o => o.name.toLowerCase().includes(n) || (o.en || "").toLowerCase().includes(n)).sort((a, b) => (b.name.toLowerCase().startsWith(n) - a.name.toLowerCase().startsWith(n))) : bodies.slice(1, 7)).slice(0, 14);
-    $("found").innerHTML = hit.map((o, i) => { const a = C.altAz(vec(o)); return `<li><button data-i="${i}"><b>${esc(o.name)}</b><span>${esc(o.kind === "figure" ? o.en : what(o))} · ${a.alt > 0 ? `${Math.round(a.alt)}° up, ${compass(a.az)}` : "below the horizon"}</span></button></li>`; }).join("") || `<li>Nothing by that name.</li>`;
-    on("#found button", (b) => { const o = hit[b.dataset.i]; S.selected = o; S.arrived = false; if (S.mode === "sensor") { S.target = o; $("sheet").hidden = true; } else { aim(vec(o)); show(o); } });
+  sheet("search", "Search", `<input id="q" type="search" placeholder="Mars, Orion, Puana-kau, 0° Aries…" autocomplete="off" aria-label="Search the sky"><div class="acts"><button data-q="orion">Orion's stars</button><button data-q="planets">Planets</button><button data-q="bright">Brightest up now</button></div><ul id="found" class="list"></ul>`);
+  const q = $("q"), put = (hit) => {
+    $("found").innerHTML = hit.map(([o, also], i) => { const a = C.altAz(vec(o)); return `<li><button data-i="${i}"><b>${esc(o.name)}</b>${also ? ` <span class="tag" style="display:inline-block">${esc(also)}</span>` : ""}<span>${esc(what(o))} · ${a.alt > 0 ? `${Math.round(a.alt)}° up, ${compass(a.az)}` : "below the horizon"}</span></button></li>`; }).join("") || `<li>Nothing by that name. Try the start of it.</li>`;
+    on("#found button", (b) => { const o = hit[b.dataset.i][0]; S.selected = o; S.arrived = false; if (S.mode === "sensor") { S.target = o; $("sheet").hidden = true; } else { aim(vec(o)); show(o); } });
   };
-  q.addEventListener("input", list); list(); if (matchMedia("(pointer: fine)").matches) q.focus();
+  const group = { orion: () => [figs.Ori, ...ORION.map(find).filter(Boolean)].map(o => [o]), planets: () => bodies.slice(1).map(o => [o]), bright: () => brightUp().slice(0, 12).map(o => [o]) };
+  const list = () => {
+    const n = plain(q.value); if (!n) return put(group.orion());
+    if (/^orions? (belt|stars?)|^stars? (of|in) orion/.test(n)) return put(group.orion());
+    const hit = searchable().map(x => { const k = x.keys.findIndex(t => t.startsWith(n)), j = k >= 0 ? k : x.keys.findIndex(t => t.includes(n)); return j < 0 ? null : { x, j, s: (k >= 0 ? 0 : 10) + (x.keys[j] === n ? -5 : 0) + (x.faint || 0) }; }).filter(Boolean).sort((a, b) => a.s - b.s).slice(0, 40).map(h => ({ ...h, s: h.s + (C.altAz(vec(h.x.get())).alt < 0 ? 3 : 0) })).sort((a, b) => a.s - b.s).slice(0, 16);
+    put(hit.map(({ x, j }) => { const m = (x.nick || []).find(t => t[0] === x.names[j]); return [x.get(), j && x.names[j] !== x.get().en ? x.names[j] + (m ? `, ${m[1]}` : "") : ""]; }));
+  };
+  on("[data-q]", (b) => put(group[b.dataset.q]())); q.addEventListener("input", list); list(); if (matchMedia("(pointer: fine)").matches) q.focus();
+}
+/* ---- tonight ---- */
+let tonightMemo = null;
+function tonight() {
+  const d = dateOf(nowJd()); if (d.getHours() < 12 && A.sunAlt(nowJd(), S.place) < -0.8) d.setDate(d.getDate() - 1);
+  const at = (h) => { const q = new Date(d); q.setHours(h, 0, 0, 0); return q / 864e5 + 2440587.5; }, key = [d.toDateString(), S.place.lat, S.place.lon].join();
+  if (!tonightMemo || tonightMemo.key !== key) tonightMemo = { key, d, ten: at(22), day: Math.floor(at(12)), r: SkyTonight.report(at(12), at(22), S.place, { showers: data.showers, figures: Object.values(figs) }) };
+  return tonightMemo;
+}
+function openTonight() {
+  const { d, r, ten, day } = tonight(), shows = [], go = (name, t, text = "Show me") => { shows.push([name, t]); return `<button data-show="${shows.length - 1}">${text}</button>`; };
+  const item = (h, p, b = "") => `<div class="item"><b>${h}</b><p>${p}</p>${b}</div>`, when = (t) => t ? clock(t) : "";
+  const F10 = C.frame(ten, S.place), B10 = E.bodies(ten), isUp = (n) => { const o = find(n); return o && C.altAz(vecAt(o, F10, B10)).alt > 25; }, m = r.moon, moonUp = m.alt > 0 && m.lit > 0.25, qst = SkyTonight.quest(day, isUp, moonUp);
+  const S0 = r.sun, signs = C.SIGNS, near = (t) => { const k = Math.round(t - ten); return k === 0 ? "tonight" : `${dateOf(t).toLocaleDateString([], { weekday: "long" })}, ${when(t)}`; };
+  const upBy = {}; r.up.slice(0, 14).forEach(f => (upBy[f.dir] ||= []).push(f));
+  let h = S.guess ? `<p class="warn">Your place is a guess from your clock, so times may be off.</p><div class="acts"><button id="tLoc">Use my location</button></div>` : "";
+  if (qst) h += `<h3>Go find this</h3>` + item(esc(qst.name), qst.say, go(qst.name, ten));
+  h += `<h3>The dark</h3><p>${S0.up ? "The Sun doesn't set here today." : !S0.set ? "The Sun doesn't come up here today." : `Sunset is ${when(S0.set)}. ${S0.dark ? `True dark runs from ${when(S0.dark)} to ${when(S0.dawn)}.` : "It never gets fully dark tonight."} Sunrise is ${when(S0.rise)}.`}</p>`;
+  h += `<h3>The Moon</h3>` + item(`${m.name[0].toUpperCase() + m.name.slice(1)}, ${Math.round(m.lit * 100)}% lit`, `${C.zodiac(m.lon)} at 10 pm, mansion ${m.mansion.n} (${m.mansion.name}). ${m.alt > 0 ? `At 10 pm it's ${Math.round(m.alt)}° up in the ${m.dir}.` : "It's below the horizon at 10 pm."} ${m.rise ? `Rises ${when(m.rise)}. ` : ""}${m.set ? `Sets ${when(m.set)}.` : ""}${moonUp ? " Its light will hide the faint things." : ""}`, m.alt > 0 ? go("Moon", ten) : "");
+  h += `<h3>Planets</h3>` + r.planets.filter(p => p.seen).sort((a, b) => a.from - b.from).map(p => item(`${p.name}${p.retro ? " <span class='tag'>retrograde</span>" : ""}`, `${C.zodiac(p.lon)}. ${p.allNight ? "Up all night" : `Up from ${when(p.from)} to ${when(p.to)}`}, best around ${when(p.best)}, ${Math.round(p.alt)}° high in the ${p.dir}.`, go(p.name, p.best))).join("") + (r.planets.some(p => !p.seen) ? `<p class="note">Too low or too near the Sun: ${r.planets.filter(p => !p.seen).map(p => p.name).join(", ")}.</p>` : "");
+  const o = r.orion; h += `<h3>Orion</h3>` + (o.alt < 5 ? `<p>Orion doesn't get high enough to see from here.</p>` : o.lost ? `<p>Orion is up mostly in daylight now, so it's hidden. It comes back before dawn in late summer.</p>` : item("The Belt", `You can see it from ${when(o.from)} to ${when(o.to)}. ${o.dark ? `Highest at ${when(o.top)}, ${Math.round(o.alt)}° up in the ${o.dir}.` : ""}${o.rise ? ` It rises ${when(o.rise)}` : ""}${o.set ? ` and sets ${when(o.set)}.` : "."}`, go("Alnilam", o.dark ? o.top : (o.from + o.to) / 2) + ` &nbsp; <button data-orion>Meet its stars</button>`));
+  h += `<h3>Up at 10 pm</h3>` + Object.entries(upBy).map(([k, f]) => `<p><b>${k[0].toUpperCase() + k.slice(1)}:</b> ${f.map(q => go(q.name, ten, esc(q.name))).join(", ")}</p>`).join("").replace(/<button/g, '<button class="link"');
+  if (r.showers.length) h += `<h3>Meteors</h3>` + r.showers.map(s => item(esc(s.name), `${Math.abs(s.days) < 0.6 ? "Peak tonight" : s.days > 0 ? `Peak in ${Math.round(s.days)} day${Math.round(s.days) === 1 ? "" : "s"}` : `Peak was ${Math.round(-s.days)} day${Math.round(-s.days) === 1 ? "" : "s"} ago`}. Up to ${s.zhr} an hour under perfect skies, usually far fewer. Best around ${when(s.best)}, away from the Moon and lights.`)).join("");
+  h += `<h3>The zodiac tonight</h3>` + (r.aspects.length ? r.aspects.map(a => `<p>${a.a} ${a.name} ${a.b}: exact ${near(a.t)}.</p>`).join("") : `<p>No exact aspects between the Sun and planets within three days.</p>`) + r.signs.map(s => `<p>${s.body} ${s.back ? "slips back into" : "enters"} ${signs[s.sign]}: ${near(s.t)}.</p>`).join("");
+  h += r.glow ? item("Zodiacal light", `Worth trying. From a really dark place, look ${r.glow.dir} around ${when(r.glow.t)} for a faint tall cone leaning along the zodiac. It's sunlight on dust between the planets. City light hides it.`, `<button data-glow>Show me where</button>`) : "";
+  h += `<p class="note">Worked out on your phone for ${S.place.lat.toFixed(1)}, ${S.place.lon.toFixed(1)}. It doesn't know about clouds.</p>`;
+  sheet("tonight", "Tonight", h, d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" }));
+  on("[data-show]", (b) => { const [n, t] = shows[b.dataset.show]; stop(); S.offset = t - jdNow(); tick(t); const x = find(n); S.selected = x; S.arrived = false; if (S.mode === "sensor") { S.target = x; $("sheet").hidden = true; } else { aim(vec(x)); show(x, "where"); } toast(`Showing ${clock(t)}. Tap the time to come back to now.`); });
+  on("[data-orion]", () => { openSearch(); });
+  on("[data-glow]", () => { stop(); S.offset = r.glow.t - jdNow(); tick(r.glow.t); S.band = true; closeSheet(); aim(C.eclHor(F, r.glow.lon, 0)); });
+  if ($("tLoc")) $("tLoc").onclick = async () => { const ok = await locate(); ok ? openTonight() : toast("Location wasn't available. You can type it in under More."); };
 }
 const localInput = (jd) => { const d = dateOf(jd); return new Date(d - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 16); };
 function openTime() {
@@ -289,15 +339,27 @@ function openLine() {
   };
   $("lineNo").onclick = () => { S.fix = { az: 0, alt: 0 }; store.set("fix", S.fix); closeSheet(); toast("Back to the plain compass."); };
 }
+const switches = (list) => list.map(([k, t, s]) => `<label class="switch"><input type="checkbox" data-k="${k}" ${S[k] ? "checked" : ""}><span>${t}${s ? `<small>${s}</small>` : ""}</span></label>`).join("");
+const wireSwitches = () => on("[data-k]", (b) => { S[b.dataset.k] = b.checked; store.set(b.dataset.k, b.checked); document.documentElement.classList.toggle("red", S.red); dirty = true; }, "change");
+const credits = () => Object.values(SkyArt.SETS).map(a => `<p class="note"><b>${a.name}.</b> ${esc(a.by)}.</p>`).join("");
+function openLayers() {
+  sheet("layers", "Pictures and lines", `<label class="field">Whose pictures<select id="artSet">${[...Object.entries(SkyArt.SETS).map(([k, a]) => [k, a.name]), ["none", "No pictures"]].map(([k, n]) => `<option value="${k}" ${S.art === k ? "selected" : ""}>${n}</option>`).join("")}</select></label>
+    <label class="field">How strong<input id="ink" type="range" min="0.1" max="1" step="0.05" value="${S.ink}"></label>${S.art === "hawaiian_starlines" ? `<p class="note">Orion here is Ka Hei-Hei o Nā Keiki, the cat's cradle. The school that made this set drew its lines but no picture.</p>` : ""}
+    <h3>The zodiac band</h3>${switches([["band", "Show the band", "The belt the planets keep to, 8° either side of the Sun's path"], ["bandReal", "Compare the star constellations", "Where the official constellations really lie along it. Turn on the band first"]])}
+    <h3>Lines and names</h3>${switches([["figures", "Constellation lines", ""], ["borders", "Official borders", "The 88 areas astronomers agreed on in 1930"], ["names", "Names", ""], ["hills", "Skyline", "Made-up hills. The straight line is your true horizon"]])}`);
+  $("artSet").onchange = (e) => { S.art = e.target.value; store.set("art", S.art); dirty = true; openLayers(); };
+  $("ink").oninput = (e) => { S.ink = +e.target.value; store.set("ink", S.ink); dirty = true; };
+  wireSwitches();
+}
 function openMore() {
   sheet("more", "More", `<div class="acts"><button id="mLine">Line up the compass</button><button id="mSide">Constellations in 3D</button></div>
-    ${[["red", "Red night light", "Keeps your eyes used to the dark"], ["figures", "Constellation lines", ""], ["names", "Star names", ""]].map(([k, t, s]) => `<label class="switch"><input type="checkbox" data-k="${k}" ${S[k] ? "checked" : ""}><span>${t}${s ? `<small>${s}</small>` : ""}</span></label>`).join("")}
+    ${switches([["red", "Red night light", "Keeps your eyes used to the dark"]])}
     <h3>Where you are</h3><p>${S.place.lat.toFixed(2)}, ${S.place.lon.toFixed(2)}${S.guess ? ". A rough guess from your clock" : ""}. This stays on your phone.</p><div class="acts"><button id="mLoc">Use my location</button></div>
     <div class="two"><label class="field">Latitude<input id="la" type="number" step="any" min="-90" max="90" value="${S.place.lat}"></label><label class="field">Longitude, east is plus<input id="lo" type="number" step="any" min="-180" max="180" value="${S.place.lon}"></label></div>
     <h3>Install</h3><p>${install ? `<button id="mIns" class="main">Install on this phone</button>` : "In Chrome, open the ⋮ menu and choose <b>Add to Home screen</b>, then <b>Install</b>. It then works without signal."}</p>
-    <h3>About</h3><p class="note">Planets are within about 0.3° between 1800 and 2050. Bending of light near the horizon isn't included, so things there look up to half a degree higher than shown. Magnetic north here is ${Math.abs(declination).toFixed(1)}° ${declination >= 0 ? "east" : "west"} of true north, corrected with NOAA's World Magnetic Model 2025. Stars: Hipparcos. Figures and star names: d3-celestial.</p>`);
+    <h3>About</h3><p class="note">Planets are within about 0.3° between 1800 and 2050. Bending of light near the horizon isn't included, so things there look up to half a degree higher than shown. Magnetic north here is ${Math.abs(declination).toFixed(1)}° ${declination >= 0 ? "east" : "west"} of true north, corrected with NOAA's World Magnetic Model 2025. Stars: Hipparcos. Figures, borders and star names: d3-celestial.</p><h3>Pictures and data by others</h3>${credits()}`);
   $("mLine").onclick = openLine; $("mSide").onclick = () => openSide((S.selected && S.selected.con) || "Ori"); $("mLoc").onclick = async () => { const ok = await locate(); toast(ok ? "Location set." : "Location wasn't available. You can type it in below."); if (ok) openMore(); };
-  on("[data-k]", (b) => { S[b.dataset.k] = b.checked; store.set(b.dataset.k, b.checked); document.documentElement.classList.toggle("red", S.red); dirty = true; }, "change");
+  wireSwitches();
   const set = () => { const la = parseFloat($("la").value), lo = parseFloat($("lo").value); if (Math.abs(la) <= 90 && Math.abs(lo) <= 180) { setPlace({ lat: la, lon: lo }); toast("Place set."); } };
   $("la").onchange = set; $("lo").onchange = set; if ($("mIns")) $("mIns").onclick = async () => { install.prompt(); await install.userChoice; install = null; openMore(); };
 }
@@ -352,10 +414,11 @@ let install = null; addEventListener("beforeinstallprompt", (e) => { e.preventDe
 
 async function main() {
   data = await (await fetch("data.json")).json();
-  for (const f of data.figures) if (!figs[f.id]) figs[f.id] = { kind: "figure", id: f.id, con: f.id, name: f.name, en: f.en, mid: E.normalize(f.lines.flat().map(([a, b]) => E.unit(a, b)).reduce((p, q) => p.map((x, i) => x + q[i]), [0, 0, 0])) };
+  for (const f of data.figures) if (!figs[f.id]) figs[f.id] = { kind: "figure", id: f.id, con: f.id, name: f.name, en: f.en, gen: f.gen, mid: E.normalize(f.lines.flat().map(([a, b]) => E.unit(a, b)).reduce((p, q) => p.map((x, i) => x + q[i]), [0, 0, 0])) };
+  hawaiian = new Map(data.stars.map((s, i) => [i, (data.nick[s[9]] || []).find(n => n[1] === "Hawaiian")]).filter(x => x[1]).map(([i, n]) => [i, n[0]]));
   extras = data.extras.map(([name, ra, dec, mag, ly, w]) => ({ kind: "extra", name, ra, dec, mag, ly, what: w }));
   points = [...POINTS.map(([name, grid, lon, lat, w]) => ({ kind: "point", name, grid, lon, lat, what: w })), { kind: "node", name: "North Node", add: 0, what: "Where the Moon's path crosses the Sun's, going north" }, { kind: "node", name: "South Node", add: 180, what: "Where the Moon's path crosses the Sun's, going south" }];
-  for (const k of ["figures", "names", "red"]) S[k] = store.get(k, S[k]); document.documentElement.classList.toggle("red", S.red);
+  for (const k of ["figures", "names", "red", "art", "ink", "borders", "band", "bandReal", "hills"]) S[k] = store.get(k, S[k]); document.documentElement.classList.toggle("red", S.red);
   R = SkyRender.Renderer($("sky"), data); const size = () => { R.resize(); dirty = true; if (!$("side").hidden) turned(); }; size(); addEventListener("resize", size); new ResizeObserver(size).observe($("sky"));
   if (S.place) setPlace(S.place); else setPlace({ lat: 35, lon: -new Date(2026, 0, 1).getTimezoneOffset() / 4 }, true);
   wire($("sky"));
@@ -363,12 +426,13 @@ async function main() {
   $("readout").onclick = () => { const g = GRIDS[S.grid]; if (g.why) sheet("grid", g.name, `<p class="lead">${g.from}.</p><p>${g.why}</p>`); };
   setGrid(store.get("grid", "horizon"));
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderTab(); });
-  $("close").onclick = closeSheet; $("bFind").onclick = openSearch; $("bTime").onclick = openTime; $("bLearn").onclick = openLearn; $("bMore").onclick = openMore;
+  $("close").onclick = closeSheet; $("bFind").onclick = openSearch; $("bTime").onclick = openTime; $("bLearn").onclick = openLearn; $("bMore").onclick = openMore; $("bLayers").onclick = openLayers; $("bTonight").onclick = () => openTonight(); $("sky").addEventListener("artready", () => { dirty = true; });
   $("follow").onclick = () => S.mode === "sensor" ? setMode("drag") : follow();
   $("sidePick").innerHTML = Object.values(figs).sort((a, b) => a.name.localeCompare(b.name)).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
   $("sidePick").onchange = (e) => setSide(e.target.value); $("turn").oninput = turned; $("sideX").onclick = () => { $("side").hidden = true; };
-  $("go").onclick = async () => { $("start").hidden = true; follow(); if (!store.get("place", null)) { const ok = await locate(); if (!ok) toast("Location wasn't available, so your place is a guess. Set it under More."); } else locate(); };
-  $("look").onclick = () => { $("start").hidden = true; if (S.guess) toast("Your place is a guess from your clock. Set it under More."); };
+  $("go").onclick = async () => { $("start").hidden = true; follow(); if (!store.get("place", null)) { const ok = await locate(); if (!ok) toast("Location wasn't available, so your place is a guess. Set it under More."); } else locate(); daily(); };
+  $("look").onclick = () => { $("start").hidden = true; daily(); };
+  const daily = () => { const k = new Date().toDateString(); if (store.get("day", "") !== k) { store.set("day", k); openTonight(); } }; $("when").onclick = () => { if (Math.abs(S.offset) > 1 / 1440) { stop(); S.offset = 0; tick(nowJd()); toast("Back to now."); } else openTime(); };
   $("go").disabled = $("look").disabled = false;
   requestAnimationFrame(loop);
   if ("serviceWorker" in navigator) { const had = !!navigator.serviceWorker.controller; navigator.serviceWorker.register("sw.js").catch(() => {}); navigator.serviceWorker.addEventListener("controllerchange", () => { if (had) toast("A new version is ready. Tap here to load it.", () => location.reload()); }); }
