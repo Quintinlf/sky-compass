@@ -266,7 +266,7 @@ function searchable() {
   return index = all.map(x => ({ ...x, keys: x.names.map(plain) }));
 }
 const ORION = ["Betelgeuse", "Rigel", "Bellatrix", "Saiph", "Alnitak", "Alnilam", "Mintaka", "Meissa", "Orion Nebula"];
-function openSearch() {
+function openSearch(typing) {
   sheet("search", "Search", `<input id="q" type="search" placeholder="Mars, Orion, Puana-kau, 0° Aries…" autocomplete="off" aria-label="Search the sky"><div class="acts"><button data-q="orion">Orion's stars</button><button data-q="planets">Planets</button><button data-q="bright">Brightest up now</button></div><ul id="found" class="list"></ul>`);
   const q = $("q"), put = (hit) => {
     $("found").innerHTML = hit.map(([o, also], i) => { const a = C.altAz(vec(o)); return `<li><button data-i="${i}"><b>${esc(o.name)}</b>${also ? ` <span class="tag" style="display:inline-block">${esc(also)}</span>` : ""}<span>${esc(what(o))} · ${a.alt > 0 ? `${Math.round(a.alt)}° up, ${compass(a.az)}` : "below the horizon"}</span></button></li>`; }).join("") || `<li>Nothing by that name. Try the start of it.</li>`;
@@ -279,7 +279,7 @@ function openSearch() {
     const hit = searchable().map(x => { const k = x.keys.findIndex(t => t.startsWith(n)), j = k >= 0 ? k : x.keys.findIndex(t => t.includes(n)); return j < 0 ? null : { x, j, s: (k >= 0 ? 0 : 10) + (x.keys[j] === n ? -5 : 0) + (x.faint || 0) }; }).filter(Boolean).sort((a, b) => a.s - b.s).slice(0, 40).map(h => ({ ...h, s: h.s + (C.altAz(vec(h.x.get())).alt < 0 ? 3 : 0) })).sort((a, b) => a.s - b.s).slice(0, 16);
     put(hit.map(({ x, j }) => { const m = (x.nick || []).find(t => t[0] === x.names[j]); return [x.get(), j && x.names[j] !== x.get().en ? x.names[j] + (m ? `, ${m[1]}` : "") : ""]; }));
   };
-  on("[data-q]", (b) => put(group[b.dataset.q]())); q.addEventListener("input", list); list(); if (matchMedia("(pointer: fine)").matches) q.focus();
+  on("[data-q]", (b) => put(group[b.dataset.q]())); q.addEventListener("input", list); list(); if (typing === true || matchMedia("(pointer: fine)").matches) q.focus();
 }
 /* ---- tonight ---- */
 let tonightMemo = null;
@@ -429,7 +429,7 @@ async function main() {
   $("readout").onclick = () => { const g = GRIDS[S.grid]; if (g.why) sheet("grid", g.name, `<p class="lead">${g.from}.</p><p>${g.why}</p>`); };
   setGrid(store.get("grid", "horizon"));
   document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => { S.tab = b.dataset.tab; renderTab(); });
-  $("close").onclick = closeSheet; $("bFind").onclick = openSearch; $("bTime").onclick = openTime; $("bLearn").onclick = openLearn; $("bMore").onclick = openMore; $("bLayers").onclick = openLayers; $("bTonight").onclick = () => openTonight(); $("sky").addEventListener("artready", () => { dirty = true; });
+  $("close").onclick = closeSheet; $("bFind").onclick = () => openSearch(true); $("bTime").onclick = openTime; $("bLearn").onclick = openLearn; $("bMore").onclick = openMore; $("bLayers").onclick = openLayers; $("bTonight").onclick = () => openTonight(); $("sky").addEventListener("artready", () => { dirty = true; });
   $("follow").onclick = () => S.mode === "sensor" ? setMode("drag") : follow();
   $("sidePick").innerHTML = Object.values(figs).sort((a, b) => a.name.localeCompare(b.name)).map(f => `<option value="${f.id}">${esc(f.name)}</option>`).join("");
   $("sidePick").onchange = (e) => setSide(e.target.value); $("turn").oninput = turned; $("sideX").onclick = () => { $("side").hidden = true; };
