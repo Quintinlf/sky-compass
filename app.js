@@ -184,7 +184,7 @@ function renderTab() {
   $("sheetBody").innerHTML = TABS[S.tab](o); $("sheetBody").scrollTop = 0;
   on("[data-go]", () => { S.target = o; S.arrived = false; aim(vec(o)); if (S.mode === "sensor") { $("sheet").hidden = true; S.target = o; } });
   on("[data-measure]", () => { S.measure = o; $("sheet").hidden = true; toast(`Now tap a second thing to measure from ${o.name}.`); });
-  on("[data-side]", (b) => openSide(b.dataset.side));
+  on("[data-side]", (b) => openSide(b.dataset.side)); on("[data-orion]", () => openSearch()); on("[data-lab]", (b) => SkyLab.open(app, data, data.orion.stars.some(s => s.name === o.name) ? o.name : "Rigel", b.dataset.lab));
   const y = $("sheetBody").querySelector("#year"); if (y) G.yearPlot(y, F.jd, o.ra, o.dec, esc(o.name));
 }
 function riseSet(o) {
@@ -195,6 +195,7 @@ function riseSet(o) {
   const list = [rise && [rise, "Rises"], [best[1], "Highest"], set && [set, "Sets"]].filter(Boolean).sort((p, q) => p[0] - q[0]);
   return list.map(([t, n]) => [n, n === "Highest" ? `${clock(t)}, ${Math.round(best[0])}° up` : clock(t)]);
 }
+const labButtons = (o) => { const st = data.orion.stars.some(s => s.name === o.name); return st ? `<div class="acts">${data.orion.spectra[o.name] ? `<button data-lab="light">Its measured light</button>` : ""}<button data-lab="air">Its light reaching you</button><button data-lab="sigil">Orion's sigil</button></div>` : o.name === "Orion" ? `<div class="acts"><button data-lab="net">Orion in motion</button><button data-lab="sigil">Orion's sigil</button><button data-orion>Its stars</button></div>` : ""; };
 const TABS = {
   where(o) {
     const v = vec(o), sunWarn = o.name === "Sun" ? `<p class="warn">Never look at the Sun, with or without the phone in the way.</p>` : "";
@@ -205,8 +206,10 @@ const TABS = {
     const c = data.lore.find(q => q.objects.includes(o.name)) || (o.kind === "figure" && data.lore.find(q => q.name === o.name));
     if (!c) return `<p>No card for this one yet. So far there are cards for ${data.lore.map(q => q.name).join(", ")}.</p>`;
     const src = (s) => /^https?:/.test(s) ? `<a href="${esc(s)}" target="_blank" rel="noopener">${esc(new URL(s).hostname.replace(/^www\./, ""))}</a>` : esc(s);
-    return `<p class="lead">${esc(c.short)}</p>` + [["myth", "Myth and people"], ["name", "The name"], ["astrology", "What astrologers wrote"], ["science", "Science"]].map(([k, t]) => { const q = c.claims.filter(x => x.kind === k);
-      return q.length ? `<h3>${t}</h3>` + q.map(x => `<p>${x.culture ? `<b>${esc(x.culture)}.</b> ` : ""}${esc(x.text)}<small>${x.sources.map(src).join(" · ")}</small></p>`).join("") : ""; }).join("");
+    const tag = (x) => x.when ? `<span class="tag" style="display:inline-block">${x.when}</span>` : "", pics = (c.photos || []).map(p => `<figure style="margin:0"><img src="photos/${p.file}" alt="${esc(p.text)}"><figcaption class="note">${esc(p.text)} ${esc(p.credit)}.</figcaption></figure>`).join("");
+    return `<p class="lead">${esc(c.short)}</p>` + labButtons(o) + pics + [["ritual", "Ritual"], ["myth", "Myth and people"], ["name", "The name"], ["astrology", "What astrologers wrote"], ["science", "Science"]].map(([k, t]) => { const q = c.claims.filter(x => x.kind === k);
+      return q.length ? `<h3>${t}</h3>` + q.map(x => `<p>${x.culture ? `<b>${esc(x.culture)}.</b> ` : ""}${esc(x.text)}${tag(x)}<small>${x.sources.map(src).join(" · ")}</small></p>`).join("") : ""; }).join("")
+      + (c.gaps && c.gaps.length ? `<h3>Looked for, not found</h3>${c.gaps.map(g => `<p>${esc(g)}</p>`).join("")}` : "");
   },
   astro(o) {
     const p = ecl(o), sid = E.norm360(p.lon - A.ayanamsa(F.jd)), d = A.decan(p.lon), m = A.mansion(p.lon), asc = C.ascendant(F.jd, S.place), h = A.planetaryHour(F.jd, S.place);
@@ -238,7 +241,7 @@ const TABS = {
     const T = o.bv == null ? null : A.temperature(o.bv), y = dateOf(F.jd).getFullYear() - Math.round(o.ly || 0), k = A.earthToward(F.jd, A.eclJ2000(o.ra, o.dec)), e = ecl(o), px = o.ly && A.parallaxMas(o.ly);
     return `<h3>How far, how long ago</h3>${o.ly ? `<p class="lead">This light left around ${y > 0 ? (o.ly > 150 ? `the year ${Math.round(y / 10) * 10}` : y) : `${Math.abs(Math.round(y / 10) * 10)} BCE`}.</p><p>It's about ${o.ly.toLocaleString()} light-years away.${o.ly > 400 ? " Distances this big are uncertain, often by 10% or more." : ""} As we circle the Sun it shifts against the background by ${px >= 1000 ? (px / 1000).toFixed(1) + " arcseconds" : px.toFixed(px < 10 ? 1 : 0) + " thousandths of an arcsecond"} each way. That's how its distance is measured.</p>` : "<p>Its distance isn't known well.</p>"}
       ${figs[o.con] ? `<div class="acts"><button data-side="${o.con}">See ${figs[o.con].name} from the side</button></div>` : ""}
-      ${T ? `<h3>Its light</h3>${G.lightCurve(T)}<p class="note"><b>Calculated, not measured:</b> how a plain glowing body at about ${(Math.round(T / 100) * 100).toLocaleString()} K would shine. The real star has dark lines cut into this by its gases.</p>` : ""}
+      ${T && !data.orion.spectra[o.name] ? `<h3>Its light</h3>${G.lightCurve(T)}<p class="note"><b>Calculated, not measured:</b> how a plain glowing body at about ${(Math.round(T / 100) * 100).toLocaleString()} K would shine. The real star has dark lines cut into this by its gases.</p>` : ""}
       <h3>Our motion, written in it</h3><p>Right now Earth is moving <b>${Math.abs(k).toFixed(1)} km/s ${k >= 0 ? "toward" : "away from"}</b> it. That shifts its red hydrogen line by ${Math.abs(A.lineShiftNm(k)).toFixed(3)} nm, ${k >= 0 ? "bluer" : "redder"}. The star's own motion adds to this and isn't included.</p><div id="year"></div>
       <p>${Math.abs(e.lat) < 12 ? "It lies close to the Sun's path, so the shift is greatest when it <b>squares</b> the Sun and disappears at the conjunction and opposition." : `It still peaks near the <b>square</b> to the Sun. But the star is ${Math.abs(e.lat).toFixed(0)}° off the Sun's path, so we never head straight for it.`}</p><p class="note">This is geometry you can measure. It doesn't show what an aspect means in a chart.</p>`;
   },
